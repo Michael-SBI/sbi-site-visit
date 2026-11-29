@@ -5,8 +5,8 @@ import { jsPDF } from "jspdf";
 import { ddmmyy } from "./naming";
 
 const STRIP = 26; // pt
-const GRAPHITE = "#1A1A1A";
-const LIME = "#6CB33F";
+const GRAPHITE = "#222221";
+const LIME = "#72AB41";
 
 export const isSheet = (el: any) => el?.type === "image" && el?.customData?.sbiSheet;
 
