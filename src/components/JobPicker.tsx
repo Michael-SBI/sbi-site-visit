@@ -24,14 +24,15 @@ export function JobPicker(props: {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return props.jobs.filter((j) => words.every((w) => j.name.toLowerCase().includes(w)));
   }, [q, props.jobs]);
-  // Lists cached before 7 Nov still hold sold jobs: leave them out here too.
   const visit = shown.filter((j) => !j.sold && stageOf(j.status) === "visit");
   const active = shown.filter((j) => !j.sold && stageOf(j.status) === "active");
+  // Won jobs, for site visits after the sale. Only those with a job folder (lists cached before 1 Dec may hold others).
+  const won = shown.filter((j) => j.sold && j.folderId);
   const row = (j: Job) => (
     <button key={j.id} className={"svr-job" + (props.current?.id === j.id ? " current" : "")} onClick={() => props.onPick(j)}>
       <span className="svr-job-name">{j.name}</span>
       <span className="svr-job-meta">
-        <span className="svr-chip">{j.status}</span>
+        <span className="svr-chip">{j.sold ? "won" : j.status}</span>
         {!j.folderId && <span className="svr-chip warn">no job folder</span>}
       </span>
     </button>
@@ -62,7 +63,11 @@ export function JobPicker(props: {
         {visit.map(row)}
         {active.length > 0 && <h3>Other live deals</h3>}
         {active.map(row)}
-        {!props.loading && visit.length + active.length === 0 && <p className="svr-muted">No deals match. Tap New job to create one.</p>}
+        {won.length > 0 && <h3>Won jobs</h3>}
+        {won.map(row)}
+        {!props.loading && visit.length + active.length + won.length === 0 && (
+          <p className="svr-muted">No deals or won jobs match. Tap New job to create a new deal.</p>
+        )}
       </div>
     </Modal>
   );

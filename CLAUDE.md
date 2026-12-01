@@ -47,10 +47,15 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
 
 - **Job list:** open deals in the Deals list (`900301389267`), first the five stages before the site visit
   (inquiries recieved, active outreach, qualified lead, ballpark budget, initial meeting booked), then the rest
-  in pipeline order. Leaves out on hold drip feed, client ghosting, closed won, lost and declined, and any status
+  in pipeline order. Leaves out on hold drip feed, client ghosting, lost and declined, and any status
   not in the pipeline. `PIPELINE` in `clickup.ts` mirrors `sales_rules.STATUSES`: **update it when the sales master
   renames a status.** One request (`include_closed=false&subtasks=false`); refreshed each time the picker opens.
+  Then **Won jobs** (since v1.2.8, 1 Dec 2026): `closed won` deals with `🤝 23` filled, latest win first, one more
+  request filtered by ClickUp (`custom_fields` IS NOT NULL). When the list loads, the open drawing's job is swapped
+  for its fresh copy, so a job folder linked later (or a win) reaches it.
 - **New job:** deal at `inquiries recieved`, named `Client- Job`; a ClickUp automation adds P1–P5 (as sales-lead-info).
+  A similar name among live deals **or won jobs** is shown first. Why: on 1 Dec 2026 a site visit on won CCGT made a
+  duplicate sales deal, because won jobs weren't in the list.
 - **Where saves go** (SBI filing rules, `sbi-knowledge/references/filing-and-naming.md`): job with `🤝 23` folder →
   plan markups in `4.0 PLANS/4.5 SBI drawings & markups` (made if missing), sketches in
   `2.0 SITE- PICS_IMAGES_DOCS_NOTES/Site Measures`, photos in `2.0 SITE-…`; no folder → My Drive
@@ -66,7 +71,14 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
   Excalidraw has no real layers: this is array order plus `locked` (eraser and select-all skip locked items).
 - **Post:** comment (not on the parent deal) on the subtask matching `site visit canvas`, else `site measure`, else
   the deal, with the PDF link and an app link `?open=<excalidraw Drive id>`. No folder → PDF and photos also
-  attached to the deal. Sold jobs → copy link only.
+  attached to the deal. **Won jobs** (the sales task is finished): the project folder in SBI PROJECTS whose name
+  starts with the deal's six-digit job number, its `✨05 Project Management` list, the task matching `site
+  inspection`, `site visit` or `site measure`; none → makes `Site inspection Details` there (assigned to whoever
+  posts, due today) and comments on it. No project folder or PM list → copies the PDF link, as before.
+- **Opening a drawing from the device** (a download, a ClickUp attachment): if its `sbi` block names a Drive file,
+  the app offers the Drive version (which may be newer); "Use this copy" keeps the link, so Save replaces the Drive
+  file. With no Drive link it opens with a warning that Save makes a new file. Built canvases carry the link since
+  `handover-board` wrote it in (1 Dec 2026). Before that a downloaded canvas saved as a second drawing (CCGT).
 - **Canvas units:** 1 PDF point = 1.5 units. Stamps and photos are sized in plan units (clamped), not screen size.
 - **Top bar:** only buttons Excalidraw doesn't have (Highlight, Stamp, Imports, Photo, Visits, Add). Don't add
   copies of Excalidraw's own tools. Phones (≤640 px) get two rows; menus must not sit inside an overflow container.

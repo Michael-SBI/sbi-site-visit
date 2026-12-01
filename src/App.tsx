@@ -30,7 +30,7 @@ import * as N from "./lib/naming";
 import * as Store from "./lib/store";
 import type { DrawingMeta, Job, Settings } from "./lib/store";
 
-const VERSION = "1.2.7";
+const VERSION = "1.2.8";
 const UNIT = 1.5; // canvas units per PDF point
 
 // Clean markup defaults: red, sharp, no hand-drawn wobble, a plain font.
@@ -517,6 +517,13 @@ export default function App() {
       setJobs(list);
       setJobsAt(new Date().toISOString());
       await Store.setCachedJobs(list);
+      // The open drawing's job may have changed since it was picked (a job folder linked, the deal won):
+      // take the fresh copy, so new files go to the right place. Its saved files stay where they are.
+      const cur = metaRef.current.job;
+      const fresh = cur && list.find((j) => j.id === cur.id);
+      if (fresh && (fresh.folderId !== cur!.folderId || fresh.sold !== cur!.sold || fresh.name !== cur!.name || fresh.status !== cur!.status)) {
+        setMeta({ ...metaRef.current, job: fresh });
+      }
     } catch (e: any) {
       setJobsError(e.message + (navigator.onLine ? "" : " (offline: showing the last list)"));
     } finally {
@@ -565,9 +572,14 @@ export default function App() {
         title: "Already in ClickUp?",
         text: (
           <>
-            <p>These deals have a similar name:</p>
-            <ul>{similar.map((s) => <li key={s.id}>{s.name}</li>)}</ul>
-            <p>Create a new deal anyway? Or cancel and pick one from the list.</p>
+            <p>These deals and jobs have a similar name:</p>
+            <ul>{similar.map((s) => <li key={s.id}>{s.name}{s.sold ? " (won job)" : ""}</li>)}</ul>
+            <p>
+              {similar.some((s) => s.sold)
+                ? "A site visit on a won job goes on that job: cancel and pick it from Won jobs. "
+                : ""}
+              Create a new deal anyway? Or cancel and pick one from the list.
+            </p>
           </>
         ),
         ok: "Create new deal",
@@ -739,17 +751,22 @@ export default function App() {
     }
     const m = metaRef.current;
     const job = m.job!;
-    if (job.sold) {
-      await copyLink();
-      return toast("Sold job: its sales task is closed. Link copied: paste it on the project task it's for.", true);
-    }
     setBusy("Posting to ClickUp…");
     try {
-      const target = await CU.findPostTarget(job.id);
+      // A won job's sales task is finished: post on its project instead (SBI PROJECTS, found by the TS number).
+      let target: { id: string; name: string; made?: boolean } | null;
+      if (job.sold) {
+        target = await CU.findProjectPostTarget(job);
+        if (!target) {
+          setBusy(null);
+          await copyLink();
+          return toast("Couldn't find this job's project folder in ClickUp. PDF link copied: paste it on the project task it's for.", true);
+        }
+      } else target = await CU.findPostTarget(job.id);
       // The PDF for anyone; the drawing opens in the app itself (full quality, editable), for spokebi accounts.
       const appLink = `${location.origin}${import.meta.env.BASE_URL}?open=${m.drive.excalidrawId}`;
       const lines = [`Site Visit Record: ${m.name}`, `PDF: ${m.drive.pdfLink}`, `Open the drawing: ${appLink}`];
-      if (!job.folderId) {
+      if (!job.folderId && !job.sold) {
         // No job folder yet: the files go on the deal (sales-stage rule), to be filed once the folder exists.
         setBusy("Attaching to the deal…");
         const pdf = await G.download(m.drive.pdfId!);
@@ -772,7 +789,7 @@ export default function App() {
       setMeta({ ...metaRef.current, postedAt: new Date().toISOString() });
       // Tick "posted" on the drawing for the Site visits list. Not worth failing the post over.
       if (m.drive.excalidrawId) G.patchMeta(m.drive.excalidrawId, { appProperties: { posted: "1" } }).catch(() => {});
-      toast(`Posted to ClickUp: ${target.name}`);
+      toast(target.made ? `Posted to ClickUp: made "${target.name}" in the project's Project Management list` : `Posted to ClickUp: ${target.name}`);
     } catch (e: any) {
       toast(e.message, true);
     } finally {
@@ -841,11 +858,49 @@ export default function App() {
     return !!a;
   }
 
-  async function openDrawing(blob: Blob, f: G.DriveFile | null) {
-    if (!(await confirmDiscard())) return;
+  /**
+   * Opens a drawing. f is its Drive file, or null for a copy from the device (a download, a ClickUp attachment).
+   * A device copy of a drawing saved in Drive offers the Drive version, which may have newer work; a copy with
+   * no Drive link says Save will make a new file (1 Dec 2026: a downloaded canvas got saved as a second drawing).
+   */
+  async function openDrawing(blob: Blob, f: G.DriveFile | null, confirmed = false) {
+    if (!confirmed && !(await confirmDiscard())) return;
+    let text: string;
+    let sbi: any;
     try {
-      const text = await blob.text();
-      const sbi = JSON.parse(text).sbi || null;
+      text = await blob.text();
+      sbi = JSON.parse(text).sbi || null;
+    } catch (e: any) {
+      return toast("Couldn't open that drawing: " + e.message, true);
+    }
+    const linkedId: string | null = sbi?.drive?.excalidrawId || null;
+    if (!f && linkedId) {
+      const a = await askUser({
+        title: "Open the Drive version?",
+        text: (
+          <>
+            <p>This is a copy of a drawing saved in Drive, which may have newer changes.</p>
+            <p>Open the Drive version to carry on from the latest. If you use this copy instead, saving it replaces the Drive version.</p>
+          </>
+        ),
+        ok: "Open the Drive version",
+        cancel: "Use this copy",
+      });
+      if (a) {
+        try {
+          await G.signIn(); // the tap still counts for Google's popup
+          setBusy("Opening the drawing…");
+          const df = await G.getFile(linkedId);
+          const latest = await G.download(df.id);
+          setBusy(null);
+          return openDrawing(latest, df, true);
+        } catch (e: any) {
+          setBusy(null);
+          toast("Couldn't open the Drive version (" + e.message + "). Opened this copy: saving it replaces the Drive version.", true);
+        }
+      }
+    }
+    try {
       const data: any = await loadFromBlob(new Blob([text], { type: "application/json" }), null, null);
       const files = Object.values(data.files || {});
       if (files.length) apiRef.current.addFiles(files);
@@ -872,7 +927,13 @@ export default function App() {
       };
       setMeta(m);
       setTimeout(() => apiRef.current.scrollToContent(undefined, { fitToContent: true }), 50);
-      toast(`Opened ${m.name || "drawing"}`);
+      if (!f && !m.drive.excalidrawId) {
+        toast(
+          "Opened a copy that isn't linked to Drive: Save will make a new file. " +
+            "To carry on with a drawing already in Drive, open it from Visits or its ClickUp link instead.",
+          true,
+        );
+      } else toast(`Opened ${m.name || "drawing"}`);
     } catch (e: any) {
       toast("Couldn't open that drawing: " + e.message, true);
     }

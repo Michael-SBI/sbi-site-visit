@@ -20,9 +20,11 @@ const PIPELINE = [
   "presentation meeting ready", "presentation sent", "re-price proposal", "re-present proposal", "contracts requested",
 ];
 const NEEDS_VISIT = new Set(PIPELINE.slice(0, 5));
-// Michael, 7 Nov 2026: leave out parked, won, lost and declined deals.
+// Michael, 7 Nov 2026: leave out parked, won, lost and declined deals. (Won jobs with a job folder are listed
+// in their own group since 1 Dec 2026: see listJobs.)
 const LEFT_OUT = new Set(["on hold drip feed", "client ghosting", "closed won", "done lost after proposal", "declined_no proposal"]);
 const WON = "closed won";
+const JOB_FOLDER_FIELD = "bbe89bf3-20a1-4e5b-99bb-3b2f06ce9525"; // 🤝 23. Job Folder (Drive)
 export const stageOf = (status: string) => (NEEDS_VISIT.has(status) ? "visit" : "active");
 // New deals start here, as sales-lead-info does; a ClickUp automation then adds the P1–P5 subtasks.
 const NEW_STATUS = "inquiries recieved";
@@ -57,8 +59,8 @@ function toJob(t: any): Job {
 }
 
 /**
- * Live sales deals: those still needing a site visit first, then the rest, each in pipeline order.
- * One quick request: open deals only, no subtasks.
+ * Live sales deals (those still needing a site visit first, then the rest, each in pipeline order),
+ * then won jobs that have a job folder, latest win first. Two quick requests, no subtasks.
  */
 export async function listJobs(): Promise<Job[]> {
   const out: Job[] = [];
@@ -73,7 +75,25 @@ export async function listJobs(): Promise<Job[]> {
     if (j.last_page || (j.tasks || []).length < 100) break;
   }
   const rank = (s: string) => (PIPELINE.indexOf(s) < 0 ? 99 : PIPELINE.indexOf(s));
-  return out.sort((a, b) => rank(a.status) - rank(b.status) || a.name.localeCompare(b.name));
+  out.sort((a, b) => rank(a.status) - rank(b.status) || a.name.localeCompare(b.name));
+  // Won jobs (Michael, 1 Dec 2026: a site visit on a won job had nowhere to go, so a duplicate deal got made).
+  // Only those with a job folder, filtered by ClickUp (18 of 100+ won deals on 1 Dec): that's where their files go.
+  const hasFolder = encodeURIComponent(JSON.stringify([{ field_id: JOB_FOLDER_FIELD, operator: "IS NOT NULL" }]));
+  const won: { job: Job; at: number }[] = [];
+  for (let page = 0; page < 5; page++) {
+    const j = await call(
+      `/list/${dealsList}/task?include_closed=true&subtasks=false&archived=false` +
+        `&statuses[]=${encodeURIComponent(WON)}&custom_fields=${hasFolder}&page=${page}`,
+    );
+    for (const t of j.tasks || []) {
+      if (t.parent) continue;
+      const job = toJob(t);
+      if (job.sold && job.folderId) won.push({ job, at: Number(t.date_done || t.date_closed || t.date_updated || 0) });
+    }
+    if (j.last_page || (j.tasks || []).length < 100) break;
+  }
+  won.sort((a, b) => b.at - a.at);
+  return [...out, ...won.map((w) => w.job)];
 }
 
 export async function getJob(id: string): Promise<Job> {
@@ -99,6 +119,47 @@ export async function findPostTarget(dealId: string): Promise<{ id: string; name
   const subs: any[] = t.subtasks || [];
   const hit = subs.find((s) => /site visit canvas/i.test(s.name)) || subs.find((s) => /site measure/i.test(s.name));
   return hit ? { id: hit.id, name: hit.name } : { id: t.id, name: t.name };
+}
+
+// Won jobs: the sales task is finished, so site visit comments go to the project (SBI PROJECTS space).
+const PROJECTS_SPACE = "54603442";
+const PROJECT_TASK = "Site inspection Details";
+
+/**
+ * Where a site visit on a won job is posted: the project folder whose name starts with the deal's job number,
+ * its ✨05 Project Management list, the task named like a site inspection, visit or measure. When the list
+ * has none, it makes "Site inspection Details" there (assigned to whoever posts, due today), as on CCGT.
+ * Null when the project folder or its PM list can't be found.
+ */
+export async function findProjectPostTarget(job: Job): Promise<{ id: string; name: string; made: boolean } | null> {
+  // The job number: "SOLD TS260820 CCGT…" → 260820, the start of the project folder's name. Some won deals have no TS.
+  const ts = (job.name.match(/\b(?:TS\s?)?(\d{6})\b/i) || [])[1];
+  if (!ts) return null;
+  const sp = await call(`/space/${PROJECTS_SPACE}/folder?archived=false`);
+  const folder = (sp.folders || []).find((f: any) => String(f.name || "").trim().startsWith(ts));
+  const pm = folder && (folder.lists || []).find((l: any) => /project management/i.test(l.name || ""));
+  if (!pm) return null;
+  const j = await call(`/list/${pm.id}/task?subtasks=true&include_closed=true&archived=false`);
+  const tasks: any[] = j.tasks || [];
+  for (const p of [/site inspection/i, /site visit/i, /site measure/i]) {
+    const hit = tasks.find((t) => p.test(t.name || ""));
+    if (hit) return { id: hit.id, name: hit.name, made: false };
+  }
+  const me = await call(`/user`);
+  const due = new Date();
+  due.setHours(17, 0, 0, 0);
+  const t = await call(`/list/${pm.id}/task`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: PROJECT_TASK,
+      description: "Site visits on this job, posted from the SBI Site Visit Record app: each visit adds a comment with its drawing and PDF.",
+      assignees: me?.user?.id ? [me.user.id] : [],
+      due_date: due.getTime(),
+      due_date_time: false,
+    }),
+  });
+  return { id: t.id, name: t.name, made: true };
 }
 
 export async function postComment(taskId: string, text: string) {
