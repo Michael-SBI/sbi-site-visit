@@ -30,7 +30,7 @@ import * as N from "./lib/naming";
 import * as Store from "./lib/store";
 import type { DrawingMeta, Job, Settings } from "./lib/store";
 
-const VERSION = "1.2.9";
+const VERSION = "1.2.10";
 const UNIT = 1.5; // canvas units per PDF point
 
 // Clean markup defaults: red, sharp, no hand-drawn wobble, a plain font.
@@ -102,6 +102,7 @@ type AskState = {
   fields?: AskField[];
   ok: string;
   cancel?: string;
+  alt?: string; // a second answer: resolves { __alt: "1" }
   resolve: (v: Record<string, string> | null) => void;
 } | null;
 
@@ -515,7 +516,7 @@ export default function App() {
     setJobsLoading(true);
     setJobsError(null);
     try {
-      const list: Job[] = mockJobs ? await mockJobs() : await CU.listJobs();
+      const list: Job[] = await withProjectNames(mockJobs ? await mockJobs() : await CU.listJobs());
       setJobs(list);
       setJobsAt(new Date().toISOString());
       await Store.setCachedJobs(list);
@@ -533,26 +534,123 @@ export default function App() {
     }
   }
 
+  /** The job whose job folder holds this Drive folder (walking up), from the job list. */
+  async function jobForFolder(folderId: string): Promise<Job | null> {
+    const list = jobs.length ? jobs : (await Store.getCachedJobs())?.jobs || [];
+    if (!list.length) return null;
+    try {
+      for (const id of await G.ancestors(folderId)) {
+        const j = list.find((x) => x.folderId === id);
+        if (j) return j;
+      }
+    } catch {
+      /* offline or no access: no job */
+    }
+    return null;
+  }
+
+  /**
+   * Won jobs go by the project's name: the job folder's name in Drive ("261112 Tuba Ozdemir- Kebab Shop Westfield
+   * Kotara"), not the sales task's ("SOLD TS261112 ..."). Michael, 2 Dec 2026. Drive is asked only when already
+   * signed in (no popup): new folders each time, all of them once a day. Otherwise the last names known, or the
+   * sales name without "SOLD TS" (clickup.ts).
+   */
+  async function withProjectNames(list: Job[]): Promise<Job[]> {
+    const won = list.filter((j) => j.sold && j.folderId);
+    const kept = (await Store.getProjectNames()) || { names: {}, at: "" };
+    const names = { ...kept.names };
+    if (won.length && G.signedIn()) {
+      const stale = Date.now() - new Date(kept.at || 0).getTime() > 86_400_000;
+      const ask = won.filter((j) => stale || !names[j.folderId!]);
+      if (ask.length) {
+        await Promise.all(
+          ask.map(async (j) => {
+            try {
+              names[j.folderId!] = (await G.getName(j.folderId!)).trim();
+            } catch {
+              /* no access: keep the sales name */
+            }
+          }),
+        );
+        await Store.setProjectNames({ names, at: stale || !kept.at ? new Date().toISOString() : kept.at });
+      }
+    }
+    return list.map((j) => (j.sold && j.folderId && names[j.folderId] ? { ...j, name: names[j.folderId] } : j));
+  }
+
   function chooseJob(then?: (j: Job) => void) {
     afterJobPick.current = then || null;
     setPanel("jobs");
   }
 
-  function pickJob(j: Job) {
+  /**
+   * Picking a job. A drawing open on another job is never re-tagged quietly (2 Dec 2026: Tuba Kebab was picked with
+   * CCGT's canvas open, and Save wrote over CCGT's canvas): it asks for a new drawing or a move, and a move always
+   * saves as new files in the new job's folder.
+   */
+  async function pickJob(j: Job) {
     const m = metaRef.current;
-    const moved = m.job && m.job.id !== j.id;
+    const then = afterJobPick.current;
+    afterJobPick.current = null;
+    setPanel(null);
+    // Already this job's drawing: its own job, or (no job on it) a fresh sketch or a Drive file inside the job's folder.
+    let same = m.job ? m.job.id === j.id : !m.drive.excalidrawId;
+    if (!same && !m.job && m.drive.folderId && j.folderId) {
+      try {
+        same = (await G.ancestors(m.drive.folderId)).includes(j.folderId);
+      } catch {
+        /* can't tell: treat it as another job's */
+      }
+    }
+    const jobToast = () =>
+      toast(j.folderId ? `Job: ${j.name}` : `Job: ${j.name}. It has no job folder yet, so files go to My Drive and the deal.`);
+    if (same) {
+      setMeta({ ...m, job: j });
+      return then ? then(j) : jobToast();
+    }
+    if (!elementsNow().length) {
+      // Nothing on screen: a fresh drawing for this job.
+      await startDrawing(j);
+      return then ? then(j) : jobToast();
+    }
+    const from = m.job ? `for ${m.job.name}` : "saved in Drive and doesn't say which job it's for";
+    let move = !!then; // saving or posting a drawing that came from elsewhere: new files for this job
+    if (!then) {
+      const a = await askUser({
+        title: "New drawing or move this one?",
+        text: (
+          <>
+            <p>The drawing on screen is {from}.</p>
+            <p><b>New drawing</b> clears the screen for {j.name}.</p>
+            <p><b>Move this drawing</b> keeps it and saves it as new files in {j.name}'s folder. The one already saved stays as it is.</p>
+          </>
+        ),
+        ok: "New drawing",
+        alt: "Move this drawing",
+      });
+      if (!a) return;
+      move = !!a.__alt;
+      if (!move) {
+        if (!(await confirmDiscard())) return;
+        await startDrawing(j);
+        return jobToast();
+      }
+    }
     setMeta({
       ...m,
       job: j,
-      // A different job means new files in its folder on the next save.
-      drive: moved ? { folderId: null, excalidrawId: null, pdfId: null, pdfLink: null } : m.drive,
-      savedHash: moved ? null : m.savedHash,
+      // A different job means new files in its folder on the next save, never the old job's files.
+      drive: { folderId: null, excalidrawId: null, pdfId: null, pdfLink: null },
+      savedHash: null,
+      savedAt: null,
+      postedAt: null,
+      attachedToDeal: [],
     });
-    setPanel(null);
-    const then = afterJobPick.current;
-    afterJobPick.current = null;
-    if (then) then(j);
-    else toast(j.folderId ? `Job: ${j.name}` : `Job: ${j.name}. It has no job folder yet, so files go to My Drive and the deal.`);
+    if (then) {
+      toast(`Now on ${j.name}: Save makes new files in its folder. The drawing it came from stays as it is.`);
+      return then(j);
+    }
+    toast(`Moved to ${j.name}. Save makes new files in its folder.`);
   }
 
   async function newJob() {
@@ -568,7 +666,8 @@ export default function App() {
     });
     if (!a || !a.client) return a && toast("A client name is needed.");
     const name = N.dealName(a.client, a.job);
-    const similar = jobs.filter((j) => j.name.toLowerCase().includes(a.client.toLowerCase())).slice(0, 5);
+    const c = a.client.toLowerCase();
+    const similar = jobs.filter((j) => (j.name + " " + (j.dealName || "")).toLowerCase().includes(c)).slice(0, 5);
     if (similar.length) {
       const b = await askUser({
         title: "Already in ClickUp?",
@@ -913,10 +1012,13 @@ export default function App() {
       });
       apiRef.current.history.clear();
       settleImports();
+      // A drawing in Drive with no job on it (canvases built before 1 Dec 2026) never takes the job that was open
+      // before: that re-tagged CCGT's canvas as Tuba Kebab (2 Dec 2026). Its job comes from its folder, below.
+      const linked = !!(f?.id || sbi?.drive?.excalidrawId);
       const m: DrawingMeta = {
         ...Store.emptyMeta(),
         name: sbi?.name || (f ? N.stripExt(f.name) : null),
-        job: sbi?.job || metaRef.current.job,
+        job: sbi?.job || (linked ? null : metaRef.current.job),
         drive: {
           folderId: f?.parents?.[0] || sbi?.drive?.folderId || null,
           excalidrawId: f?.id || sbi?.drive?.excalidrawId || null,
@@ -929,6 +1031,14 @@ export default function App() {
       };
       setMeta(m);
       setTimeout(() => apiRef.current.scrollToContent(undefined, { fitToContent: true }), 50);
+      if (!m.job && linked && m.drive.folderId) {
+        const found = await jobForFolder(m.drive.folderId);
+        if (found && metaRef.current.drive.excalidrawId === m.drive.excalidrawId) {
+          setMeta({ ...metaRef.current, job: found });
+          return toast(`Opened ${m.name || "drawing"} (${found.name}, from its folder)`);
+        }
+        return toast(`Opened ${m.name || "drawing"}. It doesn't say which job it's for: pick the job before saving.`, true);
+      }
       if (!f && !m.drive.excalidrawId) {
         toast(
           "Opened a copy that isn't linked to Drive: Save will make a new file. " +
@@ -944,10 +1054,15 @@ export default function App() {
   async function newDrawing() {
     setPanel(null);
     if (!(await confirmDiscard())) return;
+    await startDrawing(metaRef.current.job);
+  }
+
+  /** Clears the screen for a new drawing on `job` (check unsaved changes first). */
+  async function startDrawing(job: Job | null) {
     apiRef.current.resetScene();
     apiRef.current.updateScene({ appState: { ...DEFAULT_APPSTATE }, captureUpdate: CaptureUpdateAction.NEVER });
     await Store.setPending([]);
-    setMeta({ ...Store.emptyMeta(), job: metaRef.current.job });
+    setMeta({ ...Store.emptyMeta(), job });
     lastHash.current = 0;
     setHash(0);
     await Store.pruneFiles(new Set());
@@ -1143,8 +1258,9 @@ export default function App() {
           onClose={() => setPanel(null)} />
       )}
       {ask && (
-        <Ask title={ask.title} text={ask.text} fields={ask.fields} ok={ask.ok} cancel={ask.cancel}
+        <Ask title={ask.title} text={ask.text} fields={ask.fields} ok={ask.ok} cancel={ask.cancel} alt={ask.alt}
           onOk={(v) => { ask.resolve(v); setAsk(null); }}
+          onAlt={() => { ask.resolve({ __alt: "1" }); setAsk(null); }}
           onCancel={() => { ask.resolve(null); setAsk(null); }} />
       )}
     </div>

@@ -45,12 +45,25 @@ async function call(path: string, init: RequestInit = {}) {
   return res.json();
 }
 
+/**
+ * A won job's name until its job folder's name is known (App.tsx, withProjectNames): the sales task's name with
+ * "SOLD" and "TS" taken off, job number first. "SOLD TS261112 Tuba Ozdemir- Kebab Shop" -> "261112 Tuba Ozdemir- Kebab Shop".
+ */
+export function wonName(dealName: string): string {
+  const n = (dealName.match(/\b(?:TS\s?)?(\d{6})\b/i) || [])[1];
+  let rest = dealName.replace(/^\s*(verbal\s+)?sold\b/i, "");
+  if (n) rest = rest.replace(new RegExp(`\\b(?:TS\\s?)?${n}\\b`, "i"), "");
+  rest = rest.replace(/^[\s\-–:]+/, "").replace(/\s{2,}/g, " ").trim();
+  return n ? `${n} ${rest}`.trim() : rest || dealName;
+}
+
 function toJob(t: any): Job {
   const field = (t.custom_fields || []).find((f: any) => /job folder/i.test(f.name || ""));
   const status = (t.status?.status || "").toLowerCase();
   return {
     id: t.id,
-    name: t.name,
+    name: status === WON ? wonName(t.name) : t.name,
+    dealName: t.name,
     status,
     sold: status === WON,
     folderId: folderIdFromLink(field?.value),
@@ -93,7 +106,10 @@ export async function listJobs(): Promise<Job[]> {
     if (j.last_page || (j.tasks || []).length < 100) break;
   }
   won.sort((a, b) => b.at - a.at);
-  return [...out, ...won.map((w) => w.job)];
+  // Two won deals on one job folder (Book Shop, 1 Dec 2026) are one job: keep the latest.
+  const seen = new Set<string>();
+  const wonJobs = won.map((w) => w.job).filter((j) => !seen.has(j.folderId!) && !!seen.add(j.folderId!));
+  return [...out, ...wonJobs];
 }
 
 export async function getJob(id: string): Promise<Job> {
@@ -133,7 +149,8 @@ const PROJECT_TASK = "Site inspection Details";
  */
 export async function findProjectPostTarget(job: Job): Promise<{ id: string; name: string; made: boolean } | null> {
   // The job number: "SOLD TS260820 CCGT…" → 260820, the start of the project folder's name. Some won deals have no TS.
-  const ts = (job.name.match(/\b(?:TS\s?)?(\d{6})\b/i) || [])[1];
+  // The project name's number first (the sales name's TS can be wrong: H&R Block Kotara's says 262108, its job is 260821).
+  const ts = (job.name.match(/\b(?:TS\s?)?(\d{6})\b/i) || job.dealName?.match(/\b(?:TS\s?)?(\d{6})\b/i) || [])[1];
   if (!ts) return null;
   const sp = await call(`/space/${PROJECTS_SPACE}/folder?archived=false`);
   const folder = (sp.folders || []).find((f: any) => String(f.name || "").trim().startsWith(ts));

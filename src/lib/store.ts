@@ -6,7 +6,8 @@ const db = createStore("sbi-site-visit", "kv");
 
 export type Job = {
   id: string; // ClickUp task id
-  name: string;
+  name: string; // a won job: the project's name (its job folder's); a live deal: the deal's
+  dealName?: string; // the ClickUp sales task's own name ("SOLD TS261112 ..."), for search
   status: string;
   sold: boolean;
   folderId: string | null; // Drive job folder from 🤝 23, null if not linked yet
@@ -71,6 +72,11 @@ export const setPending = (p: PendingPhoto[]) => set("pendingPhotos", p, db);
 
 export const getCachedJobs = () => get<{ jobs: Job[]; at: string }>("jobs", db);
 export const setCachedJobs = (jobs: Job[]) => set("jobs", { jobs, at: new Date().toISOString() }, db);
+
+/** Won jobs' project names: Drive job folder id -> folder name, and when they were all last checked. */
+export type ProjectNames = { names: Record<string, string>; at: string };
+export const getProjectNames = () => get<ProjectNames>("projectNames", db);
+export const setProjectNames = (p: ProjectNames) => set("projectNames", p, db);
 
 // Small settings live in localStorage (per device).
 export type Settings = {

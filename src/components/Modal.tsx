@@ -31,7 +31,10 @@ export function Ask(props: {
   fields?: AskField[];
   ok: string;
   cancel?: string;
+  /** A second choice beside ok, for questions with two answers (Cancel still closes). */
+  alt?: string;
   onOk: (values: Record<string, string>) => void;
+  onAlt?: () => void;
   onCancel: () => void;
 }) {
   const submit = (e: React.FormEvent) => {
@@ -57,6 +60,11 @@ export function Ask(props: {
           <button type="button" className="svr-btn ghost" onClick={props.onCancel}>
             {props.cancel || "Cancel"}
           </button>
+          {props.alt && (
+            <button type="button" className="svr-btn" onClick={props.onAlt}>
+              {props.alt}
+            </button>
+          )}
           <button type="submit" className="svr-btn primary">
             {props.ok}
           </button>

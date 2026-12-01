@@ -158,7 +158,7 @@ body {
 .svr-field small { font-weight: 400; color: var(--stone); line-height: 1.4; }
 .svr-check { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
 .svr-check input { width: 20px; height: 20px; margin-top: 1px; accent-color: var(--lime-ink); }
-.svr-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.svr-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .svr-actions.left { justify-content: flex-start; }
 .svr-modal .svr-btn:not(.primary) { background: #fff; color: var(--graphite); border-color: var(--hair); }
 .svr-muted { color: var(--stone); font-size: 14px; }

@@ -25,7 +25,11 @@ export function JobPicker(props: {
   }, []);
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return props.jobs.filter((j) => words.every((w) => j.name.toLowerCase().includes(w)));
+    // The sales name too, so "TS261112" or "sold" still finds a won job shown by its project name.
+    return props.jobs.filter((j) => {
+      const hay = (j.name + " " + (j.dealName || "")).toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
   }, [q, props.jobs]);
   const visit = shown.filter((j) => !j.sold && stageOf(j.status) === "visit");
   const active = shown.filter((j) => !j.sold && stageOf(j.status) === "active");

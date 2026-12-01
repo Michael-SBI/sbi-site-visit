@@ -178,6 +178,26 @@ export async function getFile(id: string): Promise<DriveFile> {
   return r.json();
 }
 
+/** A file or folder's name only. */
+export async function getName(id: string): Promise<string> {
+  const r = await call(`${API}/files/${id}?${ALL}&fields=name`);
+  return (await r.json()).name || "";
+}
+
+/** The folder and the folders above it, nearest first (a few levels: a job folder sits two or three up). */
+export async function ancestors(folderId: string, levels = 6): Promise<string[]> {
+  const out = [folderId];
+  let id = folderId;
+  for (let i = 0; i < levels; i++) {
+    const r = await call(`${API}/files/${id}?${ALL}&fields=id,parents`);
+    const p = ((await r.json()).parents || [])[0];
+    if (!p || out.includes(p)) break;
+    out.push(p);
+    id = p;
+  }
+  return out;
+}
+
 export async function listChildren(folderId: string): Promise<DriveFile[]> {
   const out: DriveFile[] = [];
   let pageToken = "";

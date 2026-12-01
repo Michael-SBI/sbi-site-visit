@@ -56,6 +56,17 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
   Since v1.2.9 a **Live deals / Won jobs** switch at the top shows one side at a time (Michael, 1 Dec 2026: won jobs
   sat under ~30 live deals). It opens on Won when the open drawing is on a won job; a search with no hits on this side
   offers the other side's matches. The picker keeps one height so the switch doesn't jump.
+  Since v1.2.10 **won jobs go by the project's name**, the Drive job folder's ("261112 Tuba Ozdemir- Kebab Shop
+  Westfield Kotara"), not the sales task's ("SOLD TS261112 …"); Michael, 2 Dec 2026. `withProjectNames` (App.tsx)
+  asks Drive only when already signed in (no popup): new folders each time, all once a day, kept in IndexedDB.
+  Until then `wonName` (clickup.ts) shows the sales name without SOLD / TS, number first. `dealName` keeps the
+  sales name, and the search matches it too. Two won deals on one job folder show once (Book Shop).
+- **Picking a job with a drawing open** (v1.2.10): a drawing that already belongs to another job is never re-tagged
+  quietly. The app asks: **New drawing** (clears the screen for the picked job, after the unsaved-changes check) or
+  **Move this drawing** (keeps it; Save makes new files in the new job's folder and never touches the old job's
+  files). No question when the screen is empty, the drawing is already this job's, or it's a fresh unsaved sketch.
+  Picked from Save or Post (`afterJobPick`), a drawing linked to a file outside the job's folder saves as new files.
+  Why: on 2 Dec 2026 Tuba Kebab was picked with CCGT's canvas open, and Save wrote over CCGT's canvas in CCGT's folder.
 - **New job:** deal at `inquiries recieved`, named `Client- Job`; a ClickUp automation adds P1–P5 (as sales-lead-info).
   A similar name among live deals **or won jobs** is shown first. Why: on 1 Dec 2026 a site visit on won CCGT made a
   duplicate sales deal, because won jobs weren't in the list.
@@ -75,13 +86,16 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
 - **Post:** comment (not on the parent deal) on the subtask matching `site visit canvas`, else `site measure`, else
   the deal, with the PDF link and an app link `?open=<excalidraw Drive id>`. No folder → PDF and photos also
   attached to the deal. **Won jobs** (the sales task is finished): the project folder in SBI PROJECTS whose name
-  starts with the deal's six-digit job number, its `✨05 Project Management` list, the task matching `site
+  starts with the job's six-digit number (from the project name first: a sales name's TS can be wrong), its `✨05 Project Management` list, the task matching `site
   inspection`, `site visit` or `site measure`; none → makes `Site inspection Details` there (assigned to whoever
   posts, due today) and comments on it. No project folder or PM list → copies the PDF link, as before.
 - **Opening a drawing from the device** (a download, a ClickUp attachment): if its `sbi` block names a Drive file,
   the app offers the Drive version (which may be newer); "Use this copy" keeps the link, so Save replaces the Drive
   file. With no Drive link it opens with a warning that Save makes a new file. Built canvases carry the link since
   `handover-board` wrote it in (1 Dec 2026). Before that a downloaded canvas saved as a second drawing (CCGT).
+- **A drawing with no job on it** (canvases built before 1 Dec 2026 have no `sbi` block): opening one from Drive
+  never takes the job that was open before. Its job comes from its folder (`jobForFolder`: walks up with
+  `G.ancestors` to a job folder in the job list); none found → a note to pick the job before saving.
 - **Canvas units:** 1 PDF point = 1.5 units. Stamps and photos are sized in plan units (clamped), not screen size.
 - **Top bar:** only buttons Excalidraw doesn't have (Highlight, Stamp, Imports, Photo, Visits, Add). Don't add
   copies of Excalidraw's own tools. Phones (≤640 px) get two rows; menus must not sit inside an overflow container.
