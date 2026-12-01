@@ -16,6 +16,9 @@ export function JobPicker(props: {
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
+  // Live deals or won jobs, one at a time (Michael, 1 Dec 2026): won jobs sat under ~30 live deals, a long scroll on site.
+  // Opens on the won side when the open drawing is on a won job.
+  const [tab, setTab] = useState<"live" | "won">(props.current?.sold ? "won" : "live");
   useEffect(() => {
     // One quick request now, so refresh every time it opens with signal; offline it shows the last list.
     if (!props.loadedAt || navigator.onLine) props.onRefresh();
@@ -28,6 +31,9 @@ export function JobPicker(props: {
   const active = shown.filter((j) => !j.sold && stageOf(j.status) === "active");
   // Won jobs, for site visits after the sale. Only those with a job folder (lists cached before 1 Dec may hold others).
   const won = shown.filter((j) => j.sold && j.folderId);
+  const nLive = visit.length + active.length;
+  const nHere = tab === "live" ? nLive : won.length;
+  const nThere = tab === "live" ? won.length : nLive;
   const row = (j: Job) => (
     <button key={j.id} className={"svr-job" + (props.current?.id === j.id ? " current" : "")} onClick={() => props.onPick(j)}>
       <span className="svr-job-name">{j.name}</span>
@@ -56,17 +62,39 @@ export function JobPicker(props: {
         </>
       }
     >
-      <input className="svr-search" placeholder="Search deals and jobs" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <div className="svr-seg full" role="group" aria-label="Deals or won jobs">
+        <button className={tab === "live" ? "on" : ""} aria-pressed={tab === "live"} onClick={() => setTab("live")}>
+          Live deals · {nLive}
+        </button>
+        <button className={tab === "won" ? "on" : ""} aria-pressed={tab === "won"} onClick={() => setTab("won")}>
+          Won jobs · {won.length}
+        </button>
+      </div>
+      <input className="svr-search" placeholder={tab === "live" ? "Search live deals" : "Search won jobs"} value={q}
+        onChange={(e) => setQ(e.target.value)} autoFocus />
       {props.error && <p className="svr-error">{props.error}</p>}
       <div className="svr-job-list">
-        {visit.length > 0 && <h3>Need a site visit</h3>}
-        {visit.map(row)}
-        {active.length > 0 && <h3>Other live deals</h3>}
-        {active.map(row)}
-        {won.length > 0 && <h3>Won jobs</h3>}
-        {won.map(row)}
-        {!props.loading && visit.length + active.length + won.length === 0 && (
-          <p className="svr-muted">No deals or won jobs match. Tap New job to create a new deal.</p>
+        {tab === "live" ? (
+          <>
+            {visit.length > 0 && <h3>Need a site visit</h3>}
+            {visit.map(row)}
+            {active.length > 0 && <h3>Other live deals</h3>}
+            {active.map(row)}
+          </>
+        ) : (
+          won.map(row)
+        )}
+        {!props.loading && nHere === 0 && nThere > 0 && (
+          <button className="svr-btn ghost" onClick={() => setTab(tab === "live" ? "won" : "live")}>
+            {nThere} {nThere === 1 ? "match" : "matches"} in {tab === "live" ? "Won jobs" : "Live deals"}: show {nThere === 1 ? "it" : "them"}
+          </button>
+        )}
+        {!props.loading && nHere === 0 && nThere === 0 && (
+          <p className="svr-muted">
+            {tab === "live"
+              ? "No live deals match. Tap New job to create a new deal."
+              : "No won jobs match. Only won jobs with a job folder (🤝 23) are listed."}
+          </p>
         )}
       </div>
     </Modal>

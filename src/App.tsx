@@ -30,7 +30,7 @@ import * as N from "./lib/naming";
 import * as Store from "./lib/store";
 import type { DrawingMeta, Job, Settings } from "./lib/store";
 
-const VERSION = "1.2.8";
+const VERSION = "1.2.9";
 const UNIT = 1.5; // canvas units per PDF point
 
 // Clean markup defaults: red, sharp, no hand-drawn wobble, a plain font.
@@ -506,14 +506,16 @@ export default function App() {
 
   // ---------- jobs ----------
   async function refreshJobs() {
-    if (!CU.clickupConfigured()) {
+    // Dev only: window.__svrMockJobs = async () => [...jobs] stands in for ClickUp, to test the picker without a token.
+    const mockJobs = import.meta.env.DEV && (window as any).__svrMockJobs;
+    if (!mockJobs && !CU.clickupConfigured()) {
       setJobsError("Add your ClickUp token in Settings to load the deals.");
       return;
     }
     setJobsLoading(true);
     setJobsError(null);
     try {
-      const list = await CU.listJobs();
+      const list: Job[] = mockJobs ? await mockJobs() : await CU.listJobs();
       setJobs(list);
       setJobsAt(new Date().toISOString());
       await Store.setCachedJobs(list);

@@ -53,6 +53,9 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
   Then **Won jobs** (since v1.2.8, 1 Dec 2026): `closed won` deals with `🤝 23` filled, latest win first, one more
   request filtered by ClickUp (`custom_fields` IS NOT NULL). When the list loads, the open drawing's job is swapped
   for its fresh copy, so a job folder linked later (or a win) reaches it.
+  Since v1.2.9 a **Live deals / Won jobs** switch at the top shows one side at a time (Michael, 1 Dec 2026: won jobs
+  sat under ~30 live deals). It opens on Won when the open drawing is on a won job; a search with no hits on this side
+  offers the other side's matches. The picker keeps one height so the switch doesn't jump.
 - **New job:** deal at `inquiries recieved`, named `Client- Job`; a ClickUp automation adds P1–P5 (as sales-lead-info).
   A similar name among live deals **or won jobs** is shown first. Why: on 1 Dec 2026 a site visit on won CCGT made a
   duplicate sales deal, because won jobs weren't in the list.
@@ -89,7 +92,8 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
    (port 5174, open `http://localhost:5174/sbi-site-visit/`). Tablet 1280×800 and phone (mobile preset) sizes.
 2. Dev-only hooks on `window.__svr`: `api`, `buildPdf`, `makeThumb`, `visitProps`, `G`, `N`, and
    **`setJob(job)`** to test saving without a ClickUp token. `window.__svrMockVisits = async (sinceIso) => [...]`
-   stands in for Drive on the Visits screen.
+   stands in for Drive on the Visits screen; `window.__svrMockJobs = async () => [...]` stands in for ClickUp in the
+   job picker (set it, then open the picker).
 3. Feed files with a `DataTransfer` drop on `.svr-app` (PDFs) or by setting `files` on the gallery input
    (images). Test plans go in `public/__test/` (git-ignored); delete them after.
 4. Drive tests: make a throwaway folder in My Drive with `gws` (`2.0 SITE- PICS_IMAGES_DOCS_NOTES`, `4.0 PLANS`),
