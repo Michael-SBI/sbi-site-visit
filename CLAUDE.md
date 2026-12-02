@@ -96,6 +96,18 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
 - **A drawing with no job on it** (canvases built before 1 Dec 2026 have no `sbi` block): opening one from Drive
   never takes the job that was open before. Its job comes from its folder (`jobForFolder`: walks up with
   `G.ancestors` to a job folder in the job list); none found → a note to pick the job before saving.
+- **A newer version saved on another device** (v1.2.11, Michael, 2 Dec 2026): the app keeps Drive's
+  `headRevisionId` of the drawing as this device last opened or saved it (`meta.driveRev`; it changes only when the
+  contents change, not on a rename or an `appProperties` patch). It checks Drive when the app opens on a drawing
+  from Drive (signed out: asks "Load the latest from Drive?", since Google's popup needs a tap), when the app comes
+  back to the front (focus, visibility, back online; signed in only, at most every 15 s), and **before every Save**.
+  Nothing unsaved here → loads the newer one with a note. Changes here too → asks: Open the newer one / Keep mine as a
+  copy (Save then makes `… (copy)` files beside it) / Not now (not asked again for that version). Save never writes
+  over a newer version, and doesn't save at all when it can't check. Drawings opened before 1.2.11 have no revision
+  kept: they go by `modifiedTime` against `savedAt`, with a minute's grace. Why: on 2 Dec 2026 the desktop opened
+  Tuba's canvas as it was before the site visit, after the tablet had saved the visit; Save would have written over it.
+  Michael's first idea was to open blank; the check was chosen instead, because the device copy is what keeps
+  unsaved site work safe.
 - **Canvas units:** 1 PDF point = 1.5 units. Stamps and photos are sized in plan units (clamped), not screen size.
 - **Top bar:** only buttons Excalidraw doesn't have (Highlight, Stamp, Imports, Photo, Visits, Add). Don't add
   copies of Excalidraw's own tools. Phones (≤640 px) get two rows; menus must not sit inside an overflow container.
@@ -107,7 +119,10 @@ vite-plugin-pwa 1 (Workbox). No server: the browser talks to Google Drive and Cl
 2. Dev-only hooks on `window.__svr`: `api`, `buildPdf`, `makeThumb`, `visitProps`, `G`, `N`, and
    **`setJob(job)`** to test saving without a ClickUp token. `window.__svrMockVisits = async (sinceIso) => [...]`
    stands in for Drive on the Visits screen; `window.__svrMockJobs = async () => [...]` stands in for ClickUp in the
-   job picker (set it, then open the picker).
+   job picker (set it, then open the picker). `window.__svrMockDrive` replaces the Drive calls the open/save/newer
+   checks use (`drv()` in App.tsx: a copy of `__svr.G` with `signedIn`, `getFile`, `download`, `updateFile`,
+   `createFile` swapped), so another device's save can be faked; `__svr.patchMeta({...})`, `__svr.metaNow()` and
+   `__svr.checkForNewer({force, tell})` drive the newer-version check.
 3. Feed files with a `DataTransfer` drop on `.svr-app` (PDFs) or by setting `files` on the gallery input
    (images). Test plans go in `public/__test/` (git-ignored); delete them after.
 4. Drive tests: make a throwaway folder in My Drive with `gws` (`2.0 SITE- PICS_IMAGES_DOCS_NOTES`, `4.0 PLANS`),

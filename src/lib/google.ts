@@ -23,6 +23,8 @@ export type DriveFile = {
   thumbnailLink?: string;
   appProperties?: Record<string, string>;
   lastModifyingUser?: { displayName?: string; emailAddress?: string };
+  headRevisionId?: string; // changes only when the contents change (not on a rename or an appProperties patch)
+  trashed?: boolean;
 };
 
 let clientId = "";
@@ -129,7 +131,7 @@ async function call(url: string, init: RequestInit = {}, retry = true): Promise<
   return res;
 }
 
-const FIELDS = "id,name,mimeType,modifiedTime,size,webViewLink,parents,shortcutDetails,thumbnailLink,appProperties,lastModifyingUser(displayName,emailAddress)";
+const FIELDS = "id,name,mimeType,modifiedTime,size,webViewLink,parents,shortcutDetails,thumbnailLink,appProperties,lastModifyingUser(displayName,emailAddress),headRevisionId,trashed";
 
 export const currentToken = () => (signedIn() ? token!.value : null);
 

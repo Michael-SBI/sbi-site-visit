@@ -30,7 +30,20 @@ import * as N from "./lib/naming";
 import * as Store from "./lib/store";
 import type { DrawingMeta, Job, Settings } from "./lib/store";
 
-const VERSION = "1.2.10";
+const VERSION = "1.2.11";
+
+// Drive, or in the dev build a stand-in for testing without a Google sign-in (window.__svrMockDrive: G's
+// functions, any of them replaced). Used where the newer-version check and Save talk to Drive.
+const drv = (): typeof G => ((import.meta.env.DEV && (window as any).__svrMockDrive) || G) as typeof G;
+
+/** "at 1:46pm" today, else "on Tue 1 Dec at 1:46pm"; "by <name>" when given. */
+function when(iso?: string | null, who?: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "").toLowerCase();
+  const day = d.toDateString() === new Date().toDateString() ? "" : `on ${d.toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" })} `;
+  return `${day}at ${t}` + (who ? ` by ${who}` : "");
+}
 const UNIT = 1.5; // canvas units per PDF point
 
 // Clean markup defaults: red, sharp, no hand-drawn wobble, a plain font.
@@ -209,8 +222,163 @@ export default function App() {
     if (openId) {
       history.replaceState(null, "", location.pathname);
       openFromLink(openId);
-    } else if (ready?.initialData?.elements?.length) toast("Picked up where you left off.");
+    } else if (ready?.initialData?.elements?.length) {
+      toast("Picked up where you left off.");
+      startupCheck();
+    }
+    // Back at the app (another window, the tablet woken up, signal again): look for a newer save.
+    const back = () => document.visibilityState === "visible" && checkRef.current();
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    window.addEventListener("online", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+      window.removeEventListener("online", back);
+    };
   }, [api]);
+
+  // ---------- a newer version saved on another device ----------
+  // 2 Dec 2026: the desktop opened with Tuba's canvas as it was before the site visit, which the tablet had since
+  // saved. Save would have written the old copy over the visit. Now the app loads the newer one, or asks.
+
+  /** Drive's copy of the drawing on screen, when it has been saved since this device opened or saved it. */
+  async function newerInDrive(): Promise<G.DriveFile | null> {
+    const m = metaRef.current;
+    const id = m.drive.excalidrawId;
+    if (!id) return null;
+    let f: G.DriveFile;
+    try {
+      f = await drv().getFile(id);
+    } catch (e: any) {
+      if (e.status === 404) return null; // moved or deleted: Save makes a new one
+      throw e;
+    }
+    if (f.trashed) return null;
+    if (m.driveRev) return f.headRevisionId && f.headRevisionId !== m.driveRev ? f : null;
+    // Opened or saved before 1.2.11, so no revision kept: go by the time, with a minute's grace for the clocks.
+    const mine = m.savedAt ? Date.parse(m.savedAt) : 0;
+    return f.modifiedTime && Date.parse(f.modifiedTime) > mine + 60_000 ? f : null;
+  }
+
+  /** Replaces what's on screen with Drive's newer version. */
+  async function loadLatest(f: G.DriveFile) {
+    setBusy("Loading the newer version…");
+    try {
+      const blob = await drv().download(f.id);
+      setBusy(null);
+      await openDrawing(blob, f, true);
+      if (metaRef.current.job)
+        toast(`Loaded the newer version of ${metaRef.current.name || "the drawing"}, saved ${when(f.modifiedTime, f.lastModifyingUser?.displayName)}.`);
+    } catch (e: any) {
+      toast("Couldn't load the newer version: " + e.message, true);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Keeps this device's drawing as its own copy: the next Save makes new files beside the newer one. */
+  function keepAsCopy() {
+    const m = metaRef.current;
+    const name = m.name && !/\(copy\)$/.test(m.name) ? m.name + " (copy)" : m.name;
+    setMeta({
+      ...m,
+      name,
+      drive: { ...m.drive, excalidrawId: null, pdfId: null, pdfLink: null },
+      driveRev: null,
+      savedHash: null,
+      savedAt: null,
+      postedAt: null,
+    });
+  }
+
+  const lastCheck = useRef(0);
+  const checking = useRef(false);
+  const passedOn = useRef<string | null>(null); // the newer version the person said "Not now" to
+  /**
+   * Looks for a newer save of the drawing on screen. Nothing unsaved here: loads it. Changes here too: asks.
+   * Quiet when signed out or offline, and at most every 15 seconds: Save checks again before it writes.
+   */
+  async function checkForNewer(opts: { force?: boolean; tell?: boolean } = {}) {
+    const m = metaRef.current;
+    if (!m.drive.excalidrawId || !navigator.onLine || !drv().signedIn()) return;
+    if (!opts.force && (checking.current || busyRef.current || askRef.current || Date.now() - lastCheck.current < 15_000)) return;
+    checking.current = true;
+    lastCheck.current = Date.now();
+    try {
+      const f = await newerInDrive();
+      if (!f) {
+        if (opts.tell) toast("You have the latest version: nothing newer in Drive.");
+        return;
+      }
+      if (f.id !== metaRef.current.drive.excalidrawId) return; // another drawing was opened meanwhile
+      if (!dirtyRef.current) {
+        await loadLatest(f);
+        return;
+      }
+      const key = f.headRevisionId || f.modifiedTime || "";
+      if (!opts.force && passedOn.current === key) return;
+      const a = await askUser({
+        title: "A newer version is in Drive",
+        text: (
+          <>
+            <p>
+              {m.name || "This drawing"} was saved again {when(f.modifiedTime, f.lastModifyingUser?.displayName)}, after this device
+              last opened or saved it. This device has changes that aren't saved too.
+            </p>
+            <p><b>Open the newer one</b> to carry on from it (the changes here are dropped), or keep yours as a separate copy: Save then puts it beside the newer one.</p>
+          </>
+        ),
+        ok: "Open the newer one",
+        alt: "Keep mine as a copy",
+        cancel: "Not now",
+      });
+      if (!a) {
+        passedOn.current = key;
+        return;
+      }
+      if (a.__alt) {
+        keepAsCopy();
+        toast(`Kept yours. Save makes it a separate drawing, "${metaRef.current.name}", beside the newer one.`, true);
+        return;
+      }
+      await loadLatest(f);
+    } catch {
+      if (opts.tell) toast("Couldn't check Drive for a newer version. Save checks again before it writes anything.", true);
+    } finally {
+      checking.current = false;
+    }
+  }
+  const checkRef = useRef(checkForNewer);
+  checkRef.current = checkForNewer;
+
+  /** Opening the app on a drawing from Drive: check for a newer save first. Google's popup needs a tap, so ask. */
+  async function startupCheck() {
+    const m = metaRef.current;
+    if (!m.drive.excalidrawId || !navigator.onLine || !drv().googleConfigured()) return;
+    if (drv().signedIn()) return checkRef.current({ force: true });
+    const a = await askUser({
+      title: "Load the latest from Drive?",
+      text: (
+        <>
+          <p>
+            This is {m.name || "the drawing"} as this device last had it{m.savedAt ? ` (saved ${when(m.savedAt)})` : ""}. Another device may have
+            saved a newer version since.
+          </p>
+          <p>Check Drive first, so you carry on from the latest.</p>
+        </>
+      ),
+      ok: "Check Drive",
+      cancel: "Not now",
+    });
+    if (!a) return;
+    try {
+      await drv().signIn(); // the tap still counts for Google's popup
+    } catch (e: any) {
+      return toast(e.message, true);
+    }
+    await checkRef.current({ force: true, tell: true });
+  }
 
   async function openFromLink(id: string) {
     // Google's sign-in popup needs a tap, so ask first.
@@ -221,9 +389,9 @@ export default function App() {
     });
     if (!a) return;
     try {
-      await G.signIn();
+      await drv().signIn();
       setBusy("Opening the drawing…");
-      const f = await G.getFile(id);
+      const f = await drv().getFile(id);
       await openFromDrive(f);
     } catch (e: any) {
       toast("Couldn't open that drawing: " + e.message, true);
@@ -317,6 +485,13 @@ export default function App() {
 
   const elementsNow = () => getNonDeletedElements(apiRef.current.getSceneElements()) as any[];
   const dirty = !!api && hash !== metaRef.current.savedHash && elementsNow().length > 0;
+  // The newer-version check runs from window events, so it reads these, not one render's values.
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+  const busyRef = useRef<string | null>(null);
+  busyRef.current = busy;
+  const askRef = useRef<AskState>(null);
+  askRef.current = ask;
 
   // ---------- tools ----------
   function endHighlight() {
@@ -643,6 +818,7 @@ export default function App() {
       drive: { folderId: null, excalidrawId: null, pdfId: null, pdfLink: null },
       savedHash: null,
       savedAt: null,
+      driveRev: null,
       postedAt: null,
       attachedToDeal: [],
     });
@@ -748,7 +924,7 @@ export default function App() {
       return false;
     }
     try {
-      await G.signIn(); // first, while the tap still counts for Google's popup
+      await drv().signIn(); // first, while the tap still counts for Google's popup
     } catch (e: any) {
       toast(e.message, true);
       if (!G.googleConfigured()) setPanel("settings");
@@ -758,6 +934,42 @@ export default function App() {
     if (!job) {
       chooseJob(() => saveToDrive());
       return false;
+    }
+    // Never write over a newer save from another device (2 Dec 2026: the desktop still had Tuba's canvas from
+    // before the site visit, after the tablet had saved the visit over it in Drive).
+    if (metaRef.current.drive.excalidrawId) {
+      let newer: G.DriveFile | null;
+      setBusy("Checking Drive for a newer version…");
+      try {
+        newer = await newerInDrive();
+      } catch (e: any) {
+        toast("Not saved: couldn't check Drive for a newer version (" + e.message + ").", true);
+        return false;
+      } finally {
+        setBusy(null);
+      }
+      if (newer) {
+        const a = await askUser({
+          title: "A newer version is in Drive",
+          text: (
+            <>
+              <p>
+                {metaRef.current.name || "This drawing"} was saved {when(newer.modifiedTime, newer.lastModifyingUser?.displayName)}, after
+                this device last opened or saved it. Saving now would replace that work.
+              </p>
+              <p><b>Open the newer one</b> to carry on from it (this device's changes are dropped), or save yours as a separate copy beside it.</p>
+            </>
+          ),
+          ok: "Open the newer one",
+          alt: "Save mine as a copy",
+        });
+        if (!a) return false;
+        if (!a.__alt) {
+          await loadLatest(newer);
+          return false;
+        }
+        keepAsCopy();
+      }
     }
     if (!metaRef.current.name) {
       const a = await askUser({
@@ -786,12 +998,12 @@ export default function App() {
         const attempt = async (x: object) => {
           if (id) {
             try {
-              return await G.updateFile(id, fname, mime, blob, x);
+              return await drv().updateFile(id, fname, mime, blob, x);
             } catch (e: any) {
               if (e.status !== 404) throw e; // 404: moved or deleted, so make a new one
             }
           }
-          return G.createFile(folder, fname, mime, blob, x);
+          return drv().createFile(folder, fname, mime, blob, x);
         };
         try {
           return await attempt(extra);
@@ -814,7 +1026,13 @@ export default function App() {
       const exFile = await put(m.drive.excalidrawId, name + ".excalidraw", G.EXCALIDRAW_MIME, sceneBlob, extra);
       drive.excalidrawId = exFile.id;
 
-      setMeta({ ...metaRef.current, drive, savedHash: hashElementsVersion(a.getSceneElements()), savedAt: new Date().toISOString() });
+      setMeta({
+        ...metaRef.current,
+        drive,
+        savedHash: hashElementsVersion(a.getSceneElements()),
+        savedAt: exFile.modifiedTime || new Date().toISOString(),
+        driveRev: exFile.headRevisionId || null,
+      });
       setBusy("Uploading photos…");
       await uploadPendingPhotos();
       toast(`Saved to Drive: ${name}`);
@@ -917,7 +1135,7 @@ export default function App() {
     setPanel(null);
     setBusy(`Opening ${f.name}…`);
     try {
-      const blob = await G.download(f.id);
+      const blob = await drv().download(f.id);
       if (/\.excalidraw$/i.test(f.name)) await openDrawing(blob, f);
       else if (/\.pdf$/i.test(f.name) || f.mimeType === "application/pdf") {
         setBusy(null);
@@ -989,10 +1207,10 @@ export default function App() {
       });
       if (a) {
         try {
-          await G.signIn(); // the tap still counts for Google's popup
+          await drv().signIn(); // the tap still counts for Google's popup
           setBusy("Opening the drawing…");
-          const df = await G.getFile(linkedId);
-          const latest = await G.download(df.id);
+          const df = await drv().getFile(linkedId);
+          const latest = await drv().download(df.id);
           setBusy(null);
           return openDrawing(latest, df, true);
         } catch (e: any) {
@@ -1028,6 +1246,7 @@ export default function App() {
         photos: sbi?.photos || {},
         savedHash: f ? hashElementsVersion(apiRef.current.getSceneElements()) : null,
         savedAt: f?.modifiedTime || null,
+        driveRev: f?.headRevisionId || null,
       };
       setMeta(m);
       setTimeout(() => apiRef.current.scrollToContent(undefined, { fitToContent: true }), 50);
@@ -1115,6 +1334,9 @@ export default function App() {
     (window as any).__svr = {
       api: apiRef.current, buildPdf, meta: metaRef.current, N, makeThumb, visitProps, G,
       setJob: (j: Job) => setMeta({ ...metaRef.current, job: j }), // test a save without a ClickUp token
+      patchMeta: (p: Partial<DrawingMeta>) => setMeta({ ...metaRef.current, ...p }), // e.g. an older driveRev
+      metaNow: () => metaRef.current,
+      checkForNewer: (o?: { force?: boolean; tell?: boolean }) => checkRef.current(o),
     };
 
   if (!ready) return <div className="svr-loading">Loading…</div>;

@@ -27,6 +27,9 @@ export type DrawingMeta = {
   attachedToDeal: string[]; // Drive/photo keys already attached to the ClickUp deal
   savedHash: number | null; // scene hash at the last Drive save
   savedAt: string | null; // ISO time of the last Drive save
+  // Drive's revision of the drawing as this device last opened or saved it. Another device's save changes it,
+  // so the app loads the newer one, or asks, before this device carries on or saves over it (1.2.11).
+  driveRev: string | null;
   postedAt: string | null;
 };
 
@@ -38,6 +41,7 @@ export const emptyMeta = (): DrawingMeta => ({
   attachedToDeal: [],
   savedHash: null,
   savedAt: null,
+  driveRev: null,
   postedAt: null,
 });
 
